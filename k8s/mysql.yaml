@@ -1,0 +1,132 @@
+# Self-hosted MySQL 8.4 (variant db_engine=mysql), pinned to the private-subnet node.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dv-suanbai-baisultan-0172-mysql-init
+data:
+  # Runs once on an empty data dir. Passwords come from the mounted Secret
+  # (synced from AWS Secrets Manager), never from git.
+  01-roles.sh: |
+    # sourced by the mysql entrypoint (not executable) so docker_process_sql is available
+    set -euo pipefail
+    S=/run/secrets/mysql
+    docker_process_sql <<SQL
+    INSTALL COMPONENT 'file://component_validate_password';
+    -- Variant password policy: min length 12, symbol required
+    SET PERSIST validate_password.length = 12;
+    SET PERSIST validate_password.policy = 'MEDIUM';
+    SET PERSIST validate_password.special_char_count = 1;
+    SET PERSIST validate_password.mixed_case_count = 1;
+    SET PERSIST validate_password.number_count = 1;
+    CREATE DATABASE IF NOT EXISTS campus;
+    CREATE USER 'admin'@'%'  IDENTIFIED BY '$(cat $S/admin-password)';
+    CREATE USER 'app_rw'@'%' IDENTIFIED BY '$(cat $S/app-rw-password)' WITH MAX_USER_CONNECTIONS 50;
+    CREATE USER 'app_ro'@'%' IDENTIFIED BY '$(cat $S/app-ro-password)' WITH MAX_USER_CONNECTIONS 10;
+    GRANT ALL PRIVILEGES ON campus.* TO 'admin'@'%';
+    GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON campus.* TO 'app_rw'@'%';
+    GRANT SELECT ON campus.* TO 'app_ro'@'%';
+    -- exporter for Prometheus: process/replication status only
+    CREATE USER 'exporter'@'%' IDENTIFIED BY '$(cat $S/app-ro-password)' WITH MAX_USER_CONNECTIONS 3;
+    GRANT PROCESS, REPLICATION CLIENT, SELECT ON *.* TO 'exporter'@'%';
+    FLUSH PRIVILEGES;
+    SQL
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dv-suanbai-baisultan-0172-mysql
+  labels: { app: mysql }
+spec:
+  type: ClusterIP # never exposed outside the cluster
+  selector: { app: mysql }
+  ports:
+    - { name: mysql, port: 3306, targetPort: mysql }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: dv-suanbai-baisultan-0172-mysql
+spec:
+  serviceName: dv-suanbai-baisultan-0172-mysql
+  replicas: 1
+  selector:
+    matchLabels: { app: mysql }
+  template:
+    metadata:
+      labels: { app: mysql }
+    spec:
+      nodeSelector:
+        role: data # k3s agent in the private subnet
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999 # mysql user of the official image
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: mysql
+          image: mysql:8.4.6
+          args: ["--mysql-native-password=OFF"]
+          ports:
+            - { name: mysql, containerPort: 3306 }
+          env:
+            - { name: MYSQL_ROOT_PASSWORD_FILE, value: /run/secrets/mysql/root-password }
+            - { name: MYSQL_DATABASE, value: campus }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/mysql }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
+            - { name: mysql-secrets, mountPath: /run/secrets/mysql, readOnly: true }
+            - { name: run, mountPath: /var/run/mysqld }
+            - { name: tmp, mountPath: /tmp }
+            - { name: files, mountPath: /var/lib/mysql-files }
+          resources:
+            requests: { cpu: 200m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          readinessProbe:
+            exec:
+              command: ["bash", "-c", "mysqladmin ping -uroot -p\"$(cat /run/secrets/mysql/root-password)\" --silent"]
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["bash", "-c", "mysqladmin ping -uroot -p\"$(cat /run/secrets/mysql/root-password)\" --silent"]
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+      volumes:
+        - { name: run, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
+        - { name: files, emptyDir: {} }
+        - name: init
+          configMap: { name: dv-suanbai-baisultan-0172-mysql-init, defaultMode: 0444 }
+        - name: mysql-secrets
+          secret: { secretName: dv-suanbai-baisultan-0172-mysql-secrets }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources:
+          requests: { storage: 5Gi }
+---
+# Only the app, backup jobs and the exporter may talk to MySQL.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dv-suanbai-baisultan-0172-mysql-allow
+spec:
+  podSelector:
+    matchLabels: { app: mysql }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: hostel-guests } }
+        - podSelector: { matchLabels: { app: mysql-backup } }
+        - podSelector: { matchLabels: { app: mysql-exporter } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+      ports:
+        - { port: 3306 }

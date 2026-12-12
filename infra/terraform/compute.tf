@@ -30,6 +30,7 @@ resource "aws_instance" "server" {
     token       = random_password.k3s_token.result
     public_ip   = aws_eip.server.public_ip
     node_name   = "${var.prefix}-server"
+    namespace   = var.prefix
   })
   user_data_replace_on_change = true
 
