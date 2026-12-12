@@ -22,6 +22,8 @@ jobs:
     env:
       AWS_REGION: us-east-1
       HELM_VERSION: v3.19.0
+      # k3s kubectl defaults to /etc/rancher/k3s/k3s.yaml (root-only); use the runner user's copy
+      KUBECONFIG: /home/runner/.kube/config
     steps:
       - uses: actions/checkout@v4
       - name: helm
