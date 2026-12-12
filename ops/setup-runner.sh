@@ -11,7 +11,7 @@ REPO_URL="https://github.com/Baysuultan/$PREFIX-campus-platform"
 VER="2.338.2"
 ID="$(terraform -chdir="$(dirname "$0")/../infra/terraform" output -raw server_instance_id)"
 read -r -d '' SCRIPT <<SH || true
-set -euo pipefail
+set -eu # SSM AWS-RunShellScript runs /bin/sh (dash): no pipefail
 id runner >/dev/null 2>&1 || useradd -m -s /bin/bash runner
 usermod -aG docker runner
 install -d -o runner -g runner /home/runner/.kube
