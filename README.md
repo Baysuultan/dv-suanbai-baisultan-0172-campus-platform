@@ -77,7 +77,7 @@ kubectl get nodes                                   # 2 nodes Ready
 ops/secrets-sync.sh                                 # Secrets Manager -> k8s Secrets
 ops/setup-runner.sh <runner-registration-token>     # self-hosted runner for CD
 git commit --allow-empty -m "chore: trigger deploy" # or merge any PR: CD builds, pushes, deploys
-ops/install-observability.sh                        # Prometheus, Grafana, Loki, Alloy, alerts
+gh workflow run observability   # or Actions -> observability -> Run: Prometheus, Grafana, Loki, Alloy, alerts (helm runs on the node)
 ops/healthcheck.sh http://$(terraform -chdir=infra/terraform output -raw server_public_ip)
 ```
 

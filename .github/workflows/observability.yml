@@ -1,0 +1,39 @@
+# Installs/updates the monitoring and logging stack from the self-hosted runner on the k3s server.
+# (helm runs on the node, so nothing needs to be installed on a laptop; the node's instance
+# profile reads the Grafana password from Secrets Manager.)
+name: observability
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["monitoring/**", "ops/install-observability.sh"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: observability
+  cancel-in-progress: false
+
+jobs:
+  install:
+    runs-on: [self-hosted, dv-suanbai-baisultan-0172]
+    env:
+      AWS_REGION: us-east-1
+      HELM_VERSION: v3.19.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: helm
+        run: |
+          if ! command -v helm >/dev/null; then
+            mkdir -p "$HOME/bin"
+            curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" | tar xz -C /tmp
+            mv /tmp/linux-amd64/helm "$HOME/bin/helm"
+          fi
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - run: ops/install-observability.sh
+      - name: status
+        run: |
+          kubectl -n monitoring get pods
+          kubectl get prometheusrules,servicemonitors -A
