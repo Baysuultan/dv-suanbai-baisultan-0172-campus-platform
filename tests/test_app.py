@@ -86,3 +86,11 @@ def test_secrets_from_files(tmp_path, monkeypatch):
     assert s.secret_key == GOOD_KEY
     assert s.db_url == "postgresql+psycopg://app_rw:p%40ss%2Fword@db:5432/campus"
     assert s.db_engine == "postgresql"
+
+
+def test_variant_password_policy():
+    # Variant: minimum length 12, symbol required.
+    assert check_password("Hostel2026Guest", min_length=12, require_symbol=True)["ok"] is False
+    assert check_password("Hostel2026Guest", min_length=12, require_symbol=False)["ok"] is True
+    assert check_password("Hostel#2026Gst", min_length=12, require_symbol=True)["ok"] is True
+    assert check_password("Hst#2026g", min_length=12, require_symbol=True)["ok"] is False
