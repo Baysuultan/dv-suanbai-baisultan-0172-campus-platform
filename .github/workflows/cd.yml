@@ -49,7 +49,8 @@ jobs:
         run: ops/healthcheck.sh "http://127.0.0.1"
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # v0.x tags mark milestones in history (CHANGELOG) and are not deployed; v1.0.0+ deploy to prod
+    if: startsWith(github.ref, 'refs/tags/v') && !startsWith(github.ref, 'refs/tags/v0.')
     runs-on: [self-hosted, dv-suanbai-baisultan-0172]
     environment: prod # required reviewer configured in repo Settings -> Environments
     steps:
