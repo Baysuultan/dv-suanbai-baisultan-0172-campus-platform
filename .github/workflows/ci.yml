@@ -1,5 +1,5 @@
-# Starting point only: lint + tests. Extending it (build, security scans,
-# push to a registry, deploy, rollback) is part of your project.
+# CI on every PR and on main: lint, tests, image build and security gates.
+# Every job is a required status check on the protected main branch.
 name: ci
 
 on:
@@ -9,6 +9,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  IMAGE: hostel-guests:ci
 
 jobs:
   test:
@@ -23,3 +26,65 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: ruff check . && ruff format --check .
       - run: pytest -q
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # scan the whole history
+      - name: gitleaks (whole history)
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.2 \
+            git /repo --redact --verbose --exit-code 1
+
+  pip-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit
+      - run: pip-audit -r requirements.txt --strict
+
+  iac-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: trivy config (Dockerfile, Terraform, Kubernetes manifests)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          trivyignores: .trivyignore
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build image
+        run: docker build -t "$IMAGE" .
+      - name: image size
+        run: docker image ls "$IMAGE" --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+      - name: trivy image scan (fail on HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore
+      - name: "password policy gate (variant: min 12, symbol required)"
+        run: |
+          docker run -d --name app -p 8000:8000 \
+            -e SECRET_KEY="$(openssl rand -hex 32)" \
+            -e DB_URL=sqlite:////tmp/ci.db \
+            -e PASSWORD_MIN_LENGTH=12 -e PASSWORD_REQUIRE_SYMBOL=true \
+            "$IMAGE"
+          for i in $(seq 1 30); do curl -fsS localhost:8000/healthz && break; sleep 1; done
+          ops/password-policy-check.sh http://127.0.0.1:8000
+      - if: failure()
+        run: docker logs app || true
