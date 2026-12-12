@@ -1,0 +1,12 @@
+# helm upgrade --install mysql-exporter prometheus-community/prometheus-mysql-exporter -n dv-suanbai-baisultan-0172 -f this file
+fullnameOverride: dv-suanbai-baisultan-0172-mysql-exporter
+podLabels: { app: mysql-exporter }
+serviceMonitor:
+  enabled: true
+mysql:
+  host: dv-suanbai-baisultan-0172-mysql
+  port: 3306
+  user: exporter
+  existingPasswordSecret:
+    name: dv-suanbai-baisultan-0172-mysql-secrets
+    key: app-ro-password

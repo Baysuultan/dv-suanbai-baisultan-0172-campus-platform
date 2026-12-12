@@ -1,0 +1,45 @@
+# helm upgrade --install kps prometheus-community/kube-prometheus-stack -n monitoring -f this file
+fullnameOverride: dv-suanbai-baisultan-0172-kps
+alertmanager:
+  enabled: true
+prometheus:
+  prometheusSpec:
+    retention: 7d
+    resources:
+      requests: { cpu: 200m, memory: 512Mi }
+    # pick up ServiceMonitors / PrometheusRules from any namespace
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+grafana:
+  admin:
+    existingSecret: grafana-admin # synced from Secrets Manager by ops/install-observability.sh
+    userKey: admin-user
+    passwordKey: admin-password
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      searchNamespace: ALL
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      uid: loki
+      url: http://loki-gateway.monitoring.svc.cluster.local
+      access: proxy
+  datasources:
+    datasources.yaml:
+      apiVersion: 1
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    path: /grafana
+    hosts: []
+  grafana.ini:
+    server:
+      root_url: "%(protocol)s://%(domain)s/grafana"
+      serve_from_sub_path: true
+kubeEtcd: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }

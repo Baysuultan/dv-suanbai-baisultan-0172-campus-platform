@@ -1,0 +1,87 @@
+# CD: runs on the self-hosted runner on the k3s server node. It authenticates to ECR
+# with the node's instance profile (LabInstanceProfile), so GitHub holds no cloud keys.
+#  - push to main  -> build, push :<sha>, deploy
+#  - tag v*        -> push :<semver> for the same image, deploy behind the "prod" Environment (approval)
+#  - manual run    -> rollback: redeploy any existing tag, behind "prod" approval
+name: cd
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing image tag to (re)deploy, e.g. v0.2.0 or a git SHA"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  REPO_NAME: dv-suanbai-baisultan-0172-hostel-guests
+
+jobs:
+  main:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: [self-hosted, dv-suanbai-baisultan-0172]
+    steps:
+      - uses: actions/checkout@v4
+      - name: ECR login (instance profile)
+        run: |
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          echo "ECR=$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO_NAME" >> "$GITHUB_ENV"
+          aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+      - name: build and push :sha
+        run: |
+          docker build -t "$ECR:$GITHUB_SHA" .
+          docker push "$ECR:$GITHUB_SHA"
+      - name: deploy
+        run: ops/deploy.sh "$ECR" "$GITHUB_SHA" "$GITHUB_SHA"
+      - name: smoke test
+        run: ops/healthcheck.sh "http://127.0.0.1"
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: [self-hosted, dv-suanbai-baisultan-0172]
+    environment: prod # required reviewer configured in repo Settings -> Environments
+    steps:
+      - uses: actions/checkout@v4
+      - name: ECR login (instance profile)
+        run: |
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          echo "ECR=$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO_NAME" >> "$GITHUB_ENV"
+          aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+      - name: tag the tested :sha image with the semver tag
+        run: |
+          if docker pull "$ECR:$GITHUB_SHA"; then
+            docker tag "$ECR:$GITHUB_SHA" "$ECR:$GITHUB_REF_NAME"
+          else
+            docker build -t "$ECR:$GITHUB_REF_NAME" .
+          fi
+          docker push "$ECR:$GITHUB_REF_NAME"
+      - name: deploy
+        run: ops/deploy.sh "$ECR" "$GITHUB_REF_NAME" "$GITHUB_SHA"
+      - name: smoke test
+        run: ops/healthcheck.sh "http://127.0.0.1"
+
+  rollback:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, dv-suanbai-baisultan-0172]
+    environment: prod
+    steps:
+      - uses: actions/checkout@v4
+      - name: deploy existing tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO_NAME"
+          aws ecr describe-images --repository-name "$REPO_NAME" --image-ids imageTag="$TAG" >/dev/null
+          ops/deploy.sh "$ECR" "$TAG"
+          ops/healthcheck.sh "http://127.0.0.1"
