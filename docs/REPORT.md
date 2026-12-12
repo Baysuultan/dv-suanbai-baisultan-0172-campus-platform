@@ -41,7 +41,9 @@ Users reach a single Elastic IP on the k3s **server** node in the public subnet;
 - First manual backup failed with `2003 Can't connect` (k3s applies the NetworkPolicy for a new pod IP with a delay); fixed in PR #12: the job waits for `mysqladmin ping`.
 
 ## 3. Git workflow
-- Branch protection on `main`: PR required, status checks `test`, `gitleaks` — <screenshot>
+- Branch protection on `main`: PR required, status checks `test`, `gitleaks`, no force-push
+
+  ![branch protection](img/branch-protection.png)
 - PRs: [closed PRs](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/pulls?q=is%3Apr+is%3Aclosed) — 11+ merged. Limitation: all merged on one day (deadline), so this area is partial.
 - Releases: v0.1.0, v0.2.0, v1.0.0 — [Releases](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/releases), [CHANGELOG.md](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/CHANGELOG.md)
 - gitleaks on full history: CI job `gitleaks` (fetch-depth 0) — [run on main](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/actions/runs/48972820611/job/150627318291), no leaks
@@ -106,7 +108,14 @@ dv-suanbai-baisultan-0172-server   Ready   control-plane,master  v1.33.5+k3s1  1
 - Accepted exceptions: [.trivyignore](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/.trivyignore) (AVD-AWS-0107, 0104, 0132 with reasons)
 
 ## 10. Monitoring
-- Prometheus scrapes the app ServiceMonitor, node-exporter and mysqld-exporter. Dashboard [JSON](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/monitoring/dashboards/hostel-guests.json) (screenshot attached).
+- Prometheus scrapes the app ServiceMonitor, node-exporter and mysqld-exporter. Dashboard [JSON](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/monitoring/dashboards/hostel-guests.json)
+
+  ![RED panels](img/grafana-red.png)
+
+  ![nodes, restarts, MySQL up — the MySQLDown drill is the dip at ~12:23–12:30](img/grafana-nodes-mysql.png)
+
+  ![MySQL connections, HPA replicas 2→6 during the load test, hostel guests in DB](img/grafana-hpa-items.png)
+
 - Alerts: `HostelGuestsHighErrorRate` (> 3 %), `HostelGuestsHighLatencyP95` (> 800 ms), `HostelGuestsMySQLDown`, `HostelGuestsPodRestarting`, `HostelGuestsDiskAlmostFull`.
 - Fired on purpose: `kubectl scale sts …-mysql --replicas=0` → `mysql_up=0`, MySQLDown pending after 30 s, **firing after 75 s** (Alertmanager: critical "MySQL is down"); after ~165 s **HostelGuestsHighErrorRate firing** ("5xx error rate above 3%"). Scale back to 1 → resolved, `/readyz` 200.
 
