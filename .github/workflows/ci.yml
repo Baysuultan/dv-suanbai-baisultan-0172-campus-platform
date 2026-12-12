@@ -77,7 +77,7 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
           trivyignores: .trivyignore
-      - name: password policy gate (variant: min 12, symbol required)
+      - name: "password policy gate (variant: min 12, symbol required)"
         run: |
           docker run -d --name app -p 8000:8000 \
             -e SECRET_KEY="$(openssl rand -hex 32)" \
