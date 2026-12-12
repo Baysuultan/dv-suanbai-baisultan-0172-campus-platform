@@ -13,7 +13,7 @@ on AWS with Kubernetes, Terraform, CI/CD, monitoring and central logging.
 | VPC CIDR | `10.183.0.0/16` | Terraform VPC and subnets |
 | Database engine | MySQL (self-hosted) | StatefulSet, `app/sql/mysql_roles.sql` |
 | ClickHouse | no | not deployed |
-| Cluster | managed-k8s-if-credits | see ADR on the cluster choice |
+| Cluster | managed-k8s-if-credits → **fallback k3s-2-nodes** (Learner Lab: no EKS) | `infra/terraform/compute.tf`, [ADR 0001](docs/adr/0001-k3s-two-nodes-instead-of-eks.md) |
 | Logging stack | loki-alloy | Grafana Loki + Grafana Alloy |
 | Password min length | 12 | MySQL `validate_password.length`, `PASSWORD_MIN_LENGTH`, CI check |
 | Password symbol required | yes | `validate_password.special_char_count=1`, `PASSWORD_REQUIRE_SYMBOL`, CI check |
@@ -22,6 +22,94 @@ on AWS with Kubernetes, Terraform, CI/CD, monitoring and central logging.
 | Alert: p95 latency | > 800 ms | Prometheus alert rule |
 | Backup schedule (UTC) | `36 3 * * *` | backup CronJob |
 | Backup retention | 30 days | S3 lifecycle rule on the backup bucket |
+
+## Architecture
+
+```mermaid
+flowchart LR
+  user((Users)) -->|HTTP 80/443| eip[Elastic IP]
+  subgraph VPC["VPC dv-suanbai-baisultan-0172-vpc 10.183.0.0/16"]
+    subgraph PUB["public subnet 10.183.1.0/24"]
+      eip --> server["k3s server EC2<br/>Traefik ingress<br/>app pods, Prometheus, Grafana, Loki, Alloy<br/>GitHub runner"]
+      nat[NAT gateway]
+    end
+    subgraph PRIV["private subnet 10.183.2.0/24 (no inbound from internet)"]
+      agent["k3s agent EC2<br/>MySQL StatefulSet + PVC<br/>app pods"]
+    end
+    server <-->|cluster traffic| agent
+    agent --> nat
+  end
+  server -->|instance profile| ecr[(ECR<br/>:sha / :semver)]
+  server & agent -->|instance profile| sm[(Secrets Manager)]
+  agent -->|backup 36 3 * * * UTC| s3[(S3 backups<br/>30-day lifecycle)]
+  gh[GitHub Actions CI] -. PR checks .-> gh
+  gh -->|jobs| server
+```
+
+- Only the Traefik ingress (80/443) is public; the k3s API (6443) is open to the admin IP only; **no SSH** (SSM Session Manager).
+- MySQL runs on the private node behind a ClusterIP Service and a NetworkPolicy; it has no public address.
+- No cloud keys on any VM, pod or in GitHub: nodes use `LabInstanceProfile`, CD runs on a self-hosted runner on the server node.
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `infra/terraform/` | VPC, subnets, NAT, security groups, 2 EC2 (k3s), ECR, S3 + lifecycle, Secrets Manager placeholders |
+| `k8s/` | Kustomize: app Deployment/Service/Ingress/HPA, MySQL StatefulSet, backup CronJob |
+| `monitoring/` | kube-prometheus-stack, Loki, Alloy, MySQL exporter values, alert rules, Grafana dashboard JSON |
+| `ops/` | `backup.sh`, `restore.sh`, `healthcheck.sh`, `secrets-*.sh`, `deploy.sh`, `setup-runner.sh`, … |
+| `.github/workflows/` | `ci.yml` (lint, tests, build, security gates, terraform validate), `cd.yml` (deploy, release, rollback) |
+| `docs/adr/` | architecture decisions |
+| `docs/RUNBOOK.md` | every demo for the report and the defence, command by command |
+
+## Deploy from zero (AWS Learner Lab)
+
+Needs `aws`, `terraform`, `kubectl`, `helm`. Put the Learner Lab credentials (AWS Details → AWS CLI) in `~/.aws/credentials`.
+
+```bash
+cd infra/terraform
+cp terraform.tfvars.example terraform.tfvars        # admin_cidr = "<your ip>/32"
+terraform init && terraform apply
+cd ../..
+ops/secrets-init.sh                                 # random values into Secrets Manager
+ops/get-kubeconfig.sh && export KUBECONFIG=~/.kube/hostel-guests.yaml
+kubectl get nodes                                   # 2 nodes Ready
+ops/secrets-sync.sh                                 # Secrets Manager -> k8s Secrets
+ops/setup-runner.sh <runner-registration-token>     # self-hosted runner for CD
+git commit --allow-empty -m "chore: trigger deploy" # or merge any PR: CD builds, pushes, deploys
+ops/install-observability.sh                        # Prometheus, Grafana, Loki, Alloy, alerts
+ops/healthcheck.sh http://$(terraform -chdir=infra/terraform output -raw server_public_ip)
+```
+
+App: `http://<server_public_ip>/`, Grafana: `http://<server_public_ip>/grafana`.
+
+## Release and rollback
+
+- Release: `git tag v1.0.0 && git push origin v1.0.0` → `cd` workflow waits for approval in the `prod` Environment → deploys `:v1.0.0`.
+- Rollback (one workflow run): Actions → `cd` → **Run workflow** → `tag = <previous tag or sha>`.
+- Rollback (one command): `kubectl -n dv-suanbai-baisultan-0172 rollout undo deploy/dv-suanbai-baisultan-0172-app`.
+
+## Troubleshooting: the app is down
+
+```bash
+ops/healthcheck.sh http://<ip>                       # which probe fails
+kubectl -n dv-suanbai-baisultan-0172 get pods -o wide
+kubectl -n dv-suanbai-baisultan-0172 describe pod <pod>   # events: image pull, probes, OOM
+kubectl -n dv-suanbai-baisultan-0172 logs deploy/dv-suanbai-baisultan-0172-app --tail=50
+kubectl -n dv-suanbai-baisultan-0172 logs dv-suanbai-baisultan-0172-mysql-0
+aws ssm start-session --target <instance-id>         # on the node:
+  sudo journalctl -u k3s -n 100 ; sudo ss -tlnp ; curl -s localhost/healthz
+```
+
+## Teardown
+
+`terraform -chdir=infra/terraform destroy` removes everything (bucket and ECR have `force_destroy`).
+
+## Links
+
+- Demo video: <add link>
+- Cost estimate: [docs/cost.md](docs/cost.md)
+- Decisions: [docs/adr/](docs/adr/)
 
 ---
 
