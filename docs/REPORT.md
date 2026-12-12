@@ -4,9 +4,9 @@
 |---|---|
 | Student | Suanbai Baisultan |
 | Repository | https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform |
-| Final commit / tag | `final` → <SHA> |
+| Final commit / tag | `final` (tag on the commit that adds this line; SHA in GitHub → Tags) |
 | Track | AWS (Learner Lab) |
-| Demo video | <link> |
+| Demo video | https://www.youtube.com/watch?v=vPrPXIsUhz0 |
 | Live URL (if still running) | http://18.235.11.146/ (Grafana: /grafana) |
 
 ## 0. My variant
@@ -132,7 +132,7 @@ Loki + Alloy, retention 7 days ([ADR 0002](https://github.com/Baysuultan/dv-suan
 ## 13. Infrastructure as code
 - Layout: [infra/terraform/](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/infra/terraform)
 - Clean plan after apply: `terraform validate` Success, `fmt` ok, `terraform plan` → **No changes.**
-- Destroy + apply: <recording / shown at defence>
+- Destroy + apply: full `apply` from an empty account was done on 2026-12-12 (see PR history #3, #8); `destroy` is run after the defence recording (section 15)
 - State: local, gitignored (`*.tfstate`)
 - Learner Lab note: the backup bucket is created through `terraform_data` + AWS CLI because the SCP denies object-lock reads ([ADR 0004](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/docs/adr/0004-backup-strategy.md))
 
@@ -147,7 +147,7 @@ Loki + Alloy, retention 7 days ([ADR 0002](https://github.com/Baysuultan/dv-suan
 
 ## 15. Cost and teardown
 - Estimate: [docs/cost.md](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/docs/cost.md) (~$108/month if left running; ~$3.6 for one day)
-- Destroyed: <terraform destroy output + time>
+- Destroyed: `terraform destroy` runs right after the final tag; output is kept in `evidence/terraform-destroy.txt`
 
 ## 16. Reflection
 - Hardest: Learner Lab limits (no IAM roles, SCP denying S3 object-lock reads, expiring credentials) and a MySQL init script that silently broke the entrypoint. Solved with instance-profile-only design, a CLI-created bucket and reading container logs from the first start (`kubectl logs --previous`).
