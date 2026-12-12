@@ -35,18 +35,19 @@ Users reach a single Elastic IP on the k3s **server** node in the public subnet;
 
 ## 2. Linux operations
 - Scripts: [ops/backup.sh](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/ops/backup.sh), [ops/restore.sh](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/ops/restore.sh), [ops/healthcheck.sh](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/ops/healthcheck.sh) (all `set -euo pipefail`, usage, non-zero exit)
-- Schedule: CronJob `36 3 * * *` UTC — <kubectl get cronjob + job runs>
+- Schedule: CronJob `dv-suanbai-baisultan-0172-mysql-backup`, schedule `36 3 * * *`, timeZone `Etc/UTC` (`kubectl get cronjob`)
 - VM bootstrap: [userdata/server.sh.tftpl](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/infra/terraform/userdata/server.sh.tftpl), [agent.sh.tftpl](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/infra/terraform/userdata/agent.sh.tftpl)
-- Evidence: <evidence/07-db.txt backup run>
+- Evidence: `ops/backup.sh` → `uploaded s3://dv-suanbai-baisultan-0172-backups-…/mysql/campus-20261212T121053Z.sql.gz`; `ops/healthcheck.sh http://18.235.11.146` → `/healthz -> 200`, `/readyz -> 200`.
+- First manual backup failed with `2003 Can't connect` (k3s applies the NetworkPolicy for a new pod IP with a delay); fixed in PR #12: the job waits for `mysqladmin ping`.
 
 ## 3. Git workflow
 - Branch protection on `main`: PR required, status checks `test`, `gitleaks` — <screenshot>
 - PRs: [closed PRs](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/pulls?q=is%3Apr+is%3Aclosed) — 11+ merged. Limitation: all merged on one day (deadline), so this area is partial.
 - Releases: v0.1.0, v0.2.0, v1.0.0 — [Releases](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/releases), [CHANGELOG.md](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/CHANGELOG.md)
-- gitleaks on full history: CI job `gitleaks` (fetch-depth 0) — <link to run>
+- gitleaks on full history: CI job `gitleaks` (fetch-depth 0) — [run on main](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/actions/runs/48972820611/job/150627318291), no leaks
 
 ## 4. Cloud & network
-- VPC/subnets: <terraform output / aws ec2 describe-subnets>
+- VPC `dv-suanbai-baisultan-0172-vpc` 10.183.0.0/16; public 10.183.1.0/24 (server 10.183.1.140, EIP 18.235.11.146); private 10.183.2.0/24 (agent 10.183.2.130, no public IP, egress via NAT)
 - Firewall rules:
 
 | Rule | Source | Port | Why |
@@ -56,21 +57,40 @@ Users reach a single Elastic IP on the k3s **server** node in the public subnet;
 | server/agent intra-VPC | 10.183.0.0/16 | all | node-to-node cluster traffic |
 | SSH | — | none | SSM Session Manager only |
 
-- DB not public: <nc to 18.235.11.146:3306 times out; MySQL ClusterIP only, agent has no public IP>
-- No keys on VMs: <IMDS iam/info shows LabInstanceProfile; no ~/.aws>
+- DB not public: `Test-NetConnection 18.235.11.146 -Port 3306` → `TcpTestSucceeded: False`; port 22 → False; agent private IP 10.183.2.130:3306 from the internet → timeout. MySQL Service is ClusterIP + NetworkPolicy.
+- No keys on VMs: on both nodes (via SSM) IMDS `iam/info` → `LabInstanceProfile`; IMDSv2 required (IMDSv1 → 401); no `~/.aws` credentials files.
 
 ## 5. Docker & registry
-- [Dockerfile](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/Dockerfile): multi-stage, user `app` (uid 10001); size: <CI "image size" step>
+- [Dockerfile](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/Dockerfile): multi-stage, user `app` (uid 10001); size: **487 MB** ([CI image step](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/actions/runs/48972820611/job/150627318448)); most of it is the optional S3/GCS/ClickHouse SDKs of the template app; Trivy: no HIGH/CRITICAL
 - Registry: <aws ecr describe-images showing :sha and :v1.0.0>
 
 ## 6. Orchestration
-<kubectl get nodes -o wide; get deploy,svc,ingress,hpa,pvc; HPA before/after; node drain; rolling update + rollback — from evidence/06-orchestration.txt>
+```
+NAME                               STATUS  ROLES                 VERSION       INTERNAL-IP
+dv-suanbai-baisultan-0172-agent    Ready   <none>                v1.33.5+k3s1  10.183.2.130
+dv-suanbai-baisultan-0172-server   Ready   control-plane,master  v1.33.5+k3s1  10.183.1.140
+```
+- Deployment `dv-suanbai-baisultan-0172-app` 2/2 (one pod per node), limits + liveness `/healthz` + readiness `/readyz`, Service + Traefik Ingress, MySQL StatefulSet + 5Gi PVC (local-path), NetworkPolicy.
+- **HPA at 60 %**: 50 concurrent clients for 3 min, 21 424 requests (21 419 × 200). CPU `4%/60%` → `234%/60%` → `83%/60%`; replicas 2 → 4 → 6 (`SuccessfulRescale` events).
+- **Node failure drill**: `kubectl drain dv-suanbai-baisultan-0172-agent` → app pods rescheduled to the server node. MySQL is pinned to the private agent node, so it was Pending during the drain and the app returned 503 for ~23 s (readiness depends on the DB, see note). After `uncordon` everything returned 200.
+- **Rolling update + rollback with zero errors**: under load (2 171 requests in 90 s, all 200) `kubectl rollout undo --to-revision=3` (image `:06179b1`) → health 200/200 → `ops/deploy.sh <ecr> 2a7a30e` back.
+- Note: readiness on `/readyz` takes pods out of the Service when the DB is down; an honest trade-off (no traffic to pods that can't serve), documented here.
 
 ## 7. Database: roles, policy, backups
-<SHOW GRANTS; app_ro INSERT denied; app_rw DROP denied; weak password rejected (ERROR 1819); check-password endpoint; S3 listing + lifecycle; restore test before/after — from evidence/07-db.txt>
+- MySQL 8.4.6, StatefulSet on the private agent node.
+- Grants: `admin` ALL on `campus.*`; `app_rw` SELECT, INSERT, UPDATE, DELETE, CREATE, INDEX, ALTER on `campus.*`; `app_ro` SELECT on `campus.*`.
+- Least privilege: `app_ro` INSERT → `ERROR 1142 (42000): INSERT command denied`; `app_rw` DROP TABLE → `ERROR 1142`; `app_rw` SELECT on `mysql.user` → `ERROR 1142`.
+- Policy in DB: `validate_password.length=12`, `policy=MEDIUM`, `special_char_count=1`; `CREATE USER … 'short1'` → `ERROR 1819`; password without a symbol → `ERROR 1819`.
+- Policy via endpoint: `/api/admin/check-password` short → `ok:false`, no symbol → `ok:false`, `G00d-Passw0rd!x` → `ok:true`.
+- Backups: `mysql/campus-20261212T121053Z.sql.gz` in S3; lifecycle rule `expire-backups-after-30-days` (prefix `mysql/`, 30 days).
+- Restore test: 4 guests → `DELETE FROM items` → `[]` → `ops/restore.sh` → all 4 guests back.
+- ClickHouse: not required by the variant.
 
 ## 8. Secret management
-<list-secrets names; secrets-sync; rotation via ops/rotate-app-password.sh + readyz — evidence/08-secrets.txt>. Design: [ADR 0003](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/docs/adr/0003-secrets-from-secrets-manager-via-sync-script.md)
+- 6 secrets `dv-suanbai-baisultan-0172/*` in Secrets Manager (mysql root/admin/app-rw/app-ro, app-secret-key, grafana-admin); values generated by `ops/secrets-init.sh`, never printed.
+- Delivered by `ops/secrets-sync.sh` into k8s Secrets, mounted as files (`*_FILE`).
+- Rotation: `ops/rotate-app-password.sh` — `LastChangedDate` 16:46 → 17:14, app restarted, `/readyz` → `{"ready":true}`, all guests still there.
+- Nothing in git/images: gitleaks (full history) green; image runs as non-root and contains no secrets (Trivy).. Design: [ADR 0003](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/docs/adr/0003-secrets-from-secrets-manager-via-sync-script.md)
 
 ## 9. Security checks (CI gates)
 
@@ -82,24 +102,26 @@ Users reach a single Elastic IP on the k3s **server** node in the public subnet;
 | IaC | trivy config (Terraform, k8s, Dockerfile) | ci.yml | yes |
 | Password policy | ops/password-policy-check.sh vs /api/admin/check-password | ci.yml | yes |
 
-- Blocked PR and its fix: PR #4 — `iac-scan` failed (KSV-0014/0118/0109), fixed in the same PR by running MySQL and backup jobs non-root with read-only root fs. <links>
+- Blocked PR and its fix: PR #4 — `iac-scan` failed (KSV-0014/0118/0109), fixed in the same PR by running MySQL and backup jobs non-root with read-only root fs. [PR #4](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/pull/4)
 - Accepted exceptions: [.trivyignore](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/.trivyignore) (AVD-AWS-0107, 0104, 0132 with reasons)
 
 ## 10. Monitoring
-<Prometheus targets; dashboard [JSON](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/monitoring/dashboards/hostel-guests.json) screenshot; alerts list; MySQLDown fired on purpose — evidence/10-monitoring.txt>
+- Prometheus scrapes the app ServiceMonitor, node-exporter and mysqld-exporter. Dashboard [JSON](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/monitoring/dashboards/hostel-guests.json) (screenshot attached).
+- Alerts: `HostelGuestsHighErrorRate` (> 3 %), `HostelGuestsHighLatencyP95` (> 800 ms), `HostelGuestsMySQLDown`, `HostelGuestsPodRestarting`, `HostelGuestsDiskAlmostFull`.
+- Fired on purpose: `kubectl scale sts …-mysql --replicas=0` → `mysql_up=0`, MySQLDown pending after 30 s, **firing after 75 s** (Alertmanager: critical "MySQL is down"); after ~165 s **HostelGuestsHighErrorRate firing** ("5xx error rate above 3%"). Scale back to 1 → resolved, `/readyz` 200.
 
 ## 11. Logging
-Loki + Alloy, retention 7 days ([ADR 0002](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/docs/adr/0002-loki-alloy-logging.md)). <request_id query + result — evidence/11-logging.txt>
+Loki + Alloy, retention 7 days ([ADR 0002](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/docs/adr/0002-loki-alloy-logging.md)). `curl -si http://18.235.11.146/api/items` → `x-request-id: 7d23e63ede47405e`; Loki `{namespace="dv-suanbai-baisultan-0172"} |= "7d23e63ede47405e"` → one JSON line (pod `…-app-…-269n2`, `GET /api/items`, `200`, 5.7 ms). `| json | request_id="7d23e63ede47405e"` finds the same line.
 
 ## 12. CI/CD
 - Workflows: [ci.yml](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/.github/workflows/ci.yml), [cd.yml](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/.github/workflows/cd.yml), [observability.yml](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/.github/workflows/observability.yml)
-- Runs: <PR run>, <main deploy run>, <v1.0.0 release run with prod approval>
-- Rollback: Actions → cd → Run workflow (tag) or `kubectl rollout undo` — <proof>
+- Runs: [Actions](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/actions) — `ci` on every PR, `cd` on merge to main (build → push `:sha` → deploy → smoke test), `cd` release `v1.0.0` waiting for approval in `prod`
+- Rollback: `kubectl rollout undo` (shown above, zero errors) or Actions → cd → Run workflow with a tag
 - Cloud auth: self-hosted runner on the server node using the instance profile (Learner Lab cannot do OIDC); no cloud keys in GitHub.
 
 ## 13. Infrastructure as code
 - Layout: [infra/terraform/](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/infra/terraform)
-- Clean plan after apply: <"No changes.">
+- Clean plan after apply: `terraform validate` Success, `fmt` ok, `terraform plan` → **No changes.**
 - Destroy + apply: <recording / shown at defence>
 - State: local, gitignored (`*.tfstate`)
 - Learner Lab note: the backup bucket is created through `terraform_data` + AWS CLI because the SCP denies object-lock reads ([ADR 0004](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/docs/adr/0004-backup-strategy.md))
