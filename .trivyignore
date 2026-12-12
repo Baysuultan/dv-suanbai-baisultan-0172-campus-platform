@@ -1,2 +1,11 @@
 # Accepted findings, one ID per line, each with a reason and a review date.
-# (none yet)
+
+# AVD-AWS-0107: ingress from 0.0.0.0/0. Only 80/443 on the k3s server (the public ingress) are open
+# to the internet by design (rubric 5.3). k3s API is limited to admin_cidr; no SSH at all. Review 2027-01.
+AVD-AWS-0107
+# AVD-AWS-0104: egress to 0.0.0.0/0. Nodes must pull images, reach S3/ECR/Secrets Manager APIs and the
+# private node goes out through NAT only. No VPC endpoints in Learner Lab budget. Review 2027-01.
+AVD-AWS-0104
+# AVD-AWS-0132: S3 SSE with AWS-managed KMS key instead of a customer key. Learner Lab cannot
+# create/administer CMKs reliably; data is still encrypted at rest. Review 2027-01.
+AVD-AWS-0132
