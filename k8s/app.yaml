@@ -38,6 +38,11 @@ spec:
           env:
             - { name: GIT_SHA, value: "APP_SHA" } # set by CD
             - { name: APP_VERSION, value: "APP_VERSION_TAG" } # set by CD
+            # file paths of mounted secrets (not secret values) and the variant password policy
+            - { name: DB_PASSWORD_FILE, value: /run/secrets/app/db-password }
+            - { name: SECRET_KEY_FILE, value: /run/secrets/app/secret-key }
+            - { name: PASSWORD_MIN_LENGTH, value: "12" }
+            - { name: PASSWORD_REQUIRE_SYMBOL, value: "true" }
           volumeMounts:
             - { name: app-secrets, mountPath: /run/secrets/app, readOnly: true }
             - { name: uploads, mountPath: /app/data/uploads }

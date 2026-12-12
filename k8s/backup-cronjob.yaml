@@ -17,6 +17,12 @@ spec:
           labels: { app: mysql-backup }
         spec:
           restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+            seccompProfile: { type: RuntimeDefault }
           # 1) dump with the mysql image  2) upload with aws-cli using the node's instance profile (no keys)
           initContainers:
             - name: dump
@@ -28,6 +34,10 @@ spec:
                   mysqldump -h dv-suanbai-baisultan-0172-mysql -uroot -p"$(cat /run/secrets/mysql/root-password)" \
                     --single-transaction --routines --triggers --databases campus | gzip > /backup/campus.sql.gz
                   ls -l /backup/campus.sql.gz
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - { name: backup, mountPath: /backup }
                 - { name: mysql-secrets, mountPath: /run/secrets/mysql, readOnly: true }
@@ -45,10 +55,18 @@ spec:
                 - name: BACKUP_BUCKET
                   valueFrom: { configMapKeyRef: { name: dv-suanbai-baisultan-0172-backup-config, key: BACKUP_BUCKET } }
                 - { name: AWS_REGION, value: us-east-1 }
+                - { name: HOME, value: /tmp } # aws cli cache on the writable emptyDir
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
               volumeMounts:
                 - { name: backup, mountPath: /backup }
+                - { name: tmp, mountPath: /tmp }
           volumes:
             - name: backup
+              emptyDir: {}
+            - name: tmp
               emptyDir: {}
             - name: mysql-secrets
               secret: { secretName: dv-suanbai-baisultan-0172-mysql-secrets }

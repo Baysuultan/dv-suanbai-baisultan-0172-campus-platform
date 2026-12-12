@@ -58,7 +58,11 @@ spec:
       nodeSelector:
         role: data # k3s agent in the private subnet
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 999 # mysql user of the official image
+        runAsGroup: 999
         fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
       containers:
         - name: mysql
           image: mysql:8.4.6
@@ -72,6 +76,9 @@ spec:
             - { name: data, mountPath: /var/lib/mysql }
             - { name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
             - { name: mysql-secrets, mountPath: /run/secrets/mysql, readOnly: true }
+            - { name: run, mountPath: /var/run/mysqld }
+            - { name: tmp, mountPath: /tmp }
+            - { name: files, mountPath: /var/lib/mysql-files }
           resources:
             requests: { cpu: 200m, memory: 512Mi }
             limits: { cpu: "1", memory: 1Gi }
@@ -87,7 +94,12 @@ spec:
             periodSeconds: 20
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
       volumes:
+        - { name: run, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
+        - { name: files, emptyDir: {} }
         - name: init
           configMap: { name: dv-suanbai-baisultan-0172-mysql-init, defaultMode: 0444 }
         - name: mysql-secrets
