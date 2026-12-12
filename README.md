@@ -1,8 +1,29 @@
-# campus-app — final project template
+# Hostel guests — `dv-suanbai-baisultan-0172-campus-platform`
 
-> **CSS4003 DevOps 2 — Final Project template (Narxoz University).** Click **“Use this template”** to create your own public repo.
-> Assignment: [final-project.pdf](https://weeebdev-edu.github.io/css4003/pdfs/final-project.pdf) · Rubric: [final-project-rubric.pdf](https://weeebdev-edu.github.io/css4003/pdfs/final-project-rubric.pdf) · Report template: [final-project-report-template.pdf](https://weeebdev-edu.github.io/css4003/pdfs/final-project-report-template.pdf) · Free tier guide: [free-tier-guide.pdf](https://weeebdev-edu.github.io/css4003/pdfs/free-tier-guide.pdf)
+CSS4003 DevOps 2 final project: the template's `campus-app` deployed and operated
+as a **hostel guests** service (each item is a guest record: name, room, stay dates),
+on AWS with Kubernetes, Terraform, CI/CD, monitoring and central logging.
 
+## Variant
+
+| Field | Value | Where it is applied |
+|---|---|---|
+| Theme | Hostel guests | `APP_NAME=hostel-guests`, README |
+| Resource prefix | `dv-suanbai-baisultan-0172` | every cloud and Kubernetes resource name |
+| VPC CIDR | `10.183.0.0/16` | Terraform VPC and subnets |
+| Database engine | MySQL (self-hosted) | StatefulSet, `app/sql/mysql_roles.sql` |
+| ClickHouse | no | not deployed |
+| Cluster | managed-k8s-if-credits | see ADR on the cluster choice |
+| Logging stack | loki-alloy | Grafana Loki + Grafana Alloy |
+| Password min length | 12 | MySQL `validate_password.length`, `PASSWORD_MIN_LENGTH`, CI check |
+| Password symbol required | yes | `validate_password.special_char_count=1`, `PASSWORD_REQUIRE_SYMBOL`, CI check |
+| HPA CPU target | 60 % | HorizontalPodAutoscaler |
+| Alert: 5xx error rate | > 3 % | Prometheus alert rule |
+| Alert: p95 latency | > 800 ms | Prometheus alert rule |
+| Backup schedule (UTC) | `36 3 * * *` | backup CronJob |
+| Backup retention | 30 days | S3 lifecycle rule on the backup bucket |
+
+---
 
 A small, production-shaped web service that you **deploy and operate** for your
 final project. The app is done for you, already observable and configurable.
@@ -71,6 +92,7 @@ secrets are mounted).
 | `APP_VERSION`, `GIT_SHA` | no | set by your CI | Shown on `/info`; useful to prove which release is running. |
 | `LOG_LEVEL`, `LOG_FORMAT` | no | `INFO`, `json` | Logging. Keep JSON in production. |
 | `PASSWORD_MIN_LENGTH` | no | `12` | Used by the password checker. |
+| `PASSWORD_REQUIRE_SYMBOL` | no | `true` | Password checker requires a punctuation symbol. |
 
 Cloud credentials are **not** configured here. boto3 (AWS) and
 google-cloud-storage (GCP) use their default credential chains: an instance
