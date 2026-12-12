@@ -22,7 +22,7 @@ output "ecr_repository_url" {
 }
 
 output "backup_bucket" {
-  value = aws_s3_bucket.backups.bucket
+  value = terraform_data.backups_bucket.output.bucket
 }
 
 output "secret_arns" {

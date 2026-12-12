@@ -8,7 +8,7 @@ set -euo pipefail
 need aws terraform
 TOKEN="${1:-}"; [ -n "$TOKEN" ] || die "usage: $0 <registration-token>"
 REPO_URL="https://github.com/Baysuultan/$PREFIX-campus-platform"
-VER="2.329.0"
+VER="2.338.2"
 ID="$(terraform -chdir="$(dirname "$0")/../infra/terraform" output -raw server_instance_id)"
 read -r -d '' SCRIPT <<SH || true
 set -euo pipefail
