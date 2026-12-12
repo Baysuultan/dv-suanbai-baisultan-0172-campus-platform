@@ -1,0 +1,58 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: dv-suanbai-baisultan-0172-app
+  namespace: dv-suanbai-baisultan-0172
+spec:
+  selector:
+    matchLabels: { app: hostel-guests }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: dv-suanbai-baisultan-0172-alerts
+  namespace: dv-suanbai-baisultan-0172
+spec:
+  groups:
+    - name: hostel-guests
+      rules:
+        # Variant alert_error_rate_pct = 3
+        - alert: HostelGuestsHighErrorRate
+          expr: |
+            100 * sum(rate(http_requests_total{namespace="dv-suanbai-baisultan-0172",status=~"5.."}[5m]))
+              / clamp_min(sum(rate(http_requests_total{namespace="dv-suanbai-baisultan-0172"}[5m])), 1e-9) > 3
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "5xx error rate above 3%"
+            description: "{{ $value | printf \"%.1f\" }}% of requests return 5xx."
+        # Variant alert_p95_ms = 800
+        - alert: HostelGuestsHighLatencyP95
+          expr: |
+            1000 * histogram_quantile(0.95,
+              sum by (le) (rate(http_request_duration_seconds_bucket{namespace="dv-suanbai-baisultan-0172"}[5m]))) > 800
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "p95 latency above 800 ms"
+        - alert: HostelGuestsMySQLDown
+          expr: mysql_up == 0 or absent(mysql_up)
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            summary: "MySQL is down"
+        - alert: HostelGuestsPodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="dv-suanbai-baisultan-0172"}[15m]) > 2
+          labels: { severity: warning }
+          annotations:
+            summary: "Pod {{ $labels.pod }} restarted more than twice in 15 min"
+        - alert: HostelGuestsDiskAlmostFull
+          expr: 100 * (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) > 85
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "Node {{ $labels.instance }} root disk above 85%"

@@ -3,7 +3,8 @@
 set -euo pipefail
 hostnamectl set-hostname ${node_name}
 apt-get update -y
-apt-get install -y curl unzip mysql-client
+apt-get install -y curl unzip mysql-client docker.io jq
+systemctl enable --now docker
 snap install amazon-ssm-agent --classic || true
 curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="${k3s_version}" K3S_TOKEN="${token}" sh -s - server \
   --node-name ${node_name} \
