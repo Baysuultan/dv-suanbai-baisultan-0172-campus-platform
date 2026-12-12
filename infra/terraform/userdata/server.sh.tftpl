@@ -1,0 +1,15 @@
+#!/bin/bash
+# k3s server bootstrap (EC2 user data). Logs: /var/log/cloud-init-output.log
+set -euo pipefail
+hostnamectl set-hostname ${node_name}
+apt-get update -y
+apt-get install -y curl unzip mysql-client
+snap install amazon-ssm-agent --classic || true
+curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="${k3s_version}" K3S_TOKEN="${token}" sh -s - server \
+  --node-name ${node_name} \
+  --tls-san ${public_ip} \
+  --write-kubeconfig-mode 0640 \
+  --node-label role=edge
+# AWS CLI v2 (used by backup sync and secret sync jobs run from the node)
+curl -sSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+unzip -q /tmp/awscliv2.zip -d /tmp && /tmp/aws/install

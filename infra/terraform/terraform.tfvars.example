@@ -1,0 +1,2 @@
+# cp terraform.tfvars.example terraform.tfvars  (terraform.tfvars is gitignored)
+admin_cidr = "203.0.113.10/32" # your IP: curl -s https://checkip.amazonaws.com

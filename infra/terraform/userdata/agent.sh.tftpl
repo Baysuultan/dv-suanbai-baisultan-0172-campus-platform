@@ -1,0 +1,12 @@
+#!/bin/bash
+# k3s agent bootstrap (EC2 user data), private subnet. Logs: /var/log/cloud-init-output.log
+set -euo pipefail
+hostnamectl set-hostname ${node_name}
+apt-get update -y
+apt-get install -y curl
+snap install amazon-ssm-agent --classic || true
+until curl -ks https://${server_ip}:6443/ping >/dev/null; do sleep 5; done
+curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="${k3s_version}" K3S_TOKEN="${token}" \
+  K3S_URL="https://${server_ip}:6443" sh -s - agent \
+  --node-name ${node_name} \
+  --node-label role=data
