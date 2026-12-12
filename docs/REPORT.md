@@ -62,7 +62,7 @@ Users reach a single Elastic IP on the k3s **server** node in the public subnet;
 
 ## 5. Docker & registry
 - [Dockerfile](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/Dockerfile): multi-stage, user `app` (uid 10001); size: **487 MB** ([CI image step](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/actions/runs/48972820611/job/150627318448)); most of it is the optional S3/GCS/ClickHouse SDKs of the template app; Trivy: no HIGH/CRITICAL
-- Registry: <aws ecr describe-images showing :sha and :v1.0.0>
+- Registry: ECR `dv-suanbai-baisultan-0172-hostel-guests` (immutable tags, scan on push). `aws ecr describe-images` → one digest `sha256:61e023aa…` tagged with git SHAs (`a447c8b…`, `30bdbec…`, `06179b1…`, `2a7a30e…`, …) and `v1.0.0`: app code did not change between those commits, so the builds were byte-identical, and the release job retags the tested `:sha` image instead of rebuilding. Running in prod: `…/dv-suanbai-baisultan-0172-hostel-guests:v1.0.0` (never `latest`).
 
 ## 6. Orchestration
 ```
@@ -73,7 +73,7 @@ dv-suanbai-baisultan-0172-server   Ready   control-plane,master  v1.33.5+k3s1  1
 - Deployment `dv-suanbai-baisultan-0172-app` 2/2 (one pod per node), limits + liveness `/healthz` + readiness `/readyz`, Service + Traefik Ingress, MySQL StatefulSet + 5Gi PVC (local-path), NetworkPolicy.
 - **HPA at 60 %**: 50 concurrent clients for 3 min, 21 424 requests (21 419 × 200). CPU `4%/60%` → `234%/60%` → `83%/60%`; replicas 2 → 4 → 6 (`SuccessfulRescale` events).
 - **Node failure drill**: `kubectl drain dv-suanbai-baisultan-0172-agent` → app pods rescheduled to the server node. MySQL is pinned to the private agent node, so it was Pending during the drain and the app returned 503 for ~23 s (readiness depends on the DB, see note). After `uncordon` everything returned 200.
-- **Rolling update + rollback with zero errors**: under load (2 171 requests in 90 s, all 200) `kubectl rollout undo --to-revision=3` (image `:06179b1`) → health 200/200 → `ops/deploy.sh <ecr> 2a7a30e` back.
+- **Rolling update + rollback with zero errors**: under load (2 171 requests in 90 s, all 200) `kubectl rollout undo --to-revision=3` (image `:06179b1`) → health 200/200 → `ops/deploy.sh <ecr> 2a7a30e` back. (Both revisions had the same app code, so the rollback proves the mechanism and zero-error rollout, not a visible behaviour change.)
 - Note: readiness on `/readyz` takes pods out of the Service when the DB is down; an honest trade-off (no traffic to pods that can't serve), documented here.
 
 ## 7. Database: roles, policy, backups
@@ -115,6 +115,7 @@ Loki + Alloy, retention 7 days ([ADR 0002](https://github.com/Baysuultan/dv-suan
 
 ## 12. CI/CD
 - Workflows: [ci.yml](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/.github/workflows/ci.yml), [cd.yml](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/.github/workflows/cd.yml), [observability.yml](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/.github/workflows/observability.yml)
+- Release: tag `v1.0.0` → [cd run](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/actions/runs/48976099315) waited for approval in `prod`, approved, deployed `:v1.0.0`, smoke test `/healthz 200`, `/readyz 200`.
 - Runs: [Actions](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/actions) — `ci` on every PR, `cd` on merge to main (build → push `:sha` → deploy → smoke test), `cd` release `v1.0.0` waiting for approval in `prod`
 - Rollback: `kubectl rollout undo` (shown above, zero errors) or Actions → cd → Run workflow with a tag
 - Cloud auth: self-hosted runner on the server node using the instance profile (Learner Lab cannot do OIDC); no cloud keys in GitHub.
