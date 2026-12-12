@@ -1,0 +1,11 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: dv-suanbai-baisultan-0172
+resources:
+  - namespace.yaml
+  - app-config.yaml
+  - mysql.yaml
+  - app.yaml
+  - backup-cronjob.yaml
+# Secrets (…-app-secrets, …-mysql-secrets) and …-backup-config are created by
+# ops/secrets-sync.sh from AWS Secrets Manager / Terraform outputs, not from git.

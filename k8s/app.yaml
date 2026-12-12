@@ -1,0 +1,114 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dv-suanbai-baisultan-0172-app
+  labels: { app: hostel-guests }
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: { app: hostel-guests }
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } # zero-downtime rolling update
+  template:
+    metadata:
+      labels: { app: hostel-guests }
+    spec:
+      imagePullSecrets:
+        - name: ecr-pull # refreshed every 6h on the server node (see userdata)
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: hostel-guests }
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: app
+          image: APP_IMAGE # set by CD: <ecr-url>:<git-sha> or :<semver>
+          ports:
+            - { name: http, containerPort: 8000 }
+          envFrom:
+            - configMapRef: { name: dv-suanbai-baisultan-0172-app-config }
+          env:
+            - { name: GIT_SHA, value: "APP_SHA" } # set by CD
+            - { name: APP_VERSION, value: "APP_VERSION_TAG" } # set by CD
+          volumeMounts:
+            - { name: app-secrets, mountPath: /run/secrets/app, readOnly: true }
+            - { name: uploads, mountPath: /app/data/uploads }
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          lifecycle:
+            preStop:
+              exec: { command: ["sleep", "5"] } # let Traefik drop the endpoint first
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+      volumes:
+        - name: app-secrets
+          secret:
+            secretName: dv-suanbai-baisultan-0172-app-secrets
+        - name: uploads
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dv-suanbai-baisultan-0172-app
+  labels: { app: hostel-guests }
+spec:
+  selector: { app: hostel-guests }
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dv-suanbai-baisultan-0172-app
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dv-suanbai-baisultan-0172-app
+                port: { name: http }
+---
+# Variant hpa_cpu_target = 60
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: dv-suanbai-baisultan-0172-app
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: dv-suanbai-baisultan-0172-app
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 60 }

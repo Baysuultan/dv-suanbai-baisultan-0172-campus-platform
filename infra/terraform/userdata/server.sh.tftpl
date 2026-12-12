@@ -13,3 +13,40 @@ curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="${k3s_version}" K3S_TOKEN="$
 # AWS CLI v2 (used by backup sync and secret sync jobs run from the node)
 curl -sSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
 unzip -q /tmp/awscliv2.zip -d /tmp && /tmp/aws/install
+
+# ECR pull secret refresh: ECR tokens live 12h, so refresh every 6h with the
+# instance profile (no stored keys).
+cat > /usr/local/bin/ecr-pull-secret.sh <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+NS=${namespace}
+TOKEN=$(curl -sX PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
+REGION=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/region)
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+kubectl get ns "$NS" >/dev/null 2>&1 || kubectl create ns "$NS"
+kubectl -n "$NS" create secret docker-registry ecr-pull \
+  --docker-server="$ACCOUNT.dkr.ecr.$REGION.amazonaws.com" --docker-username=AWS \
+  --docker-password="$(aws ecr get-login-password --region "$REGION")" \
+  --dry-run=client -o yaml | kubectl apply -f -
+SCRIPT
+chmod 0755 /usr/local/bin/ecr-pull-secret.sh
+cat > /etc/systemd/system/ecr-pull-secret.service <<'UNIT'
+[Unit]
+Description=Refresh ECR image pull secret
+After=k3s.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ecr-pull-secret.sh
+UNIT
+cat > /etc/systemd/system/ecr-pull-secret.timer <<'UNIT'
+[Unit]
+Description=Refresh ECR image pull secret every 6h
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=6h
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now ecr-pull-secret.timer

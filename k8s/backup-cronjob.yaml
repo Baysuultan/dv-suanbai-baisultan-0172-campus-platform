@@ -1,0 +1,54 @@
+# Variant backup_cron_utc = "36 3 * * *"; retention (30 days) is the S3 lifecycle rule in Terraform.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: dv-suanbai-baisultan-0172-mysql-backup
+spec:
+  schedule: "36 3 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: { app: mysql-backup }
+        spec:
+          restartPolicy: Never
+          # 1) dump with the mysql image  2) upload with aws-cli using the node's instance profile (no keys)
+          initContainers:
+            - name: dump
+              image: mysql:8.4.6
+              command: ["bash", "-c"]
+              args:
+                - |
+                  set -euo pipefail
+                  mysqldump -h dv-suanbai-baisultan-0172-mysql -uroot -p"$(cat /run/secrets/mysql/root-password)" \
+                    --single-transaction --routines --triggers --databases campus | gzip > /backup/campus.sql.gz
+                  ls -l /backup/campus.sql.gz
+              volumeMounts:
+                - { name: backup, mountPath: /backup }
+                - { name: mysql-secrets, mountPath: /run/secrets/mysql, readOnly: true }
+          containers:
+            - name: upload
+              image: amazon/aws-cli:2.27.50
+              command: ["bash", "-c"]
+              args:
+                - |
+                  set -euo pipefail
+                  KEY="mysql/campus-$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
+                  aws s3 cp /backup/campus.sql.gz "s3://${BACKUP_BUCKET}/${KEY}"
+                  echo "uploaded s3://${BACKUP_BUCKET}/${KEY}"
+              env:
+                - name: BACKUP_BUCKET
+                  valueFrom: { configMapKeyRef: { name: dv-suanbai-baisultan-0172-backup-config, key: BACKUP_BUCKET } }
+                - { name: AWS_REGION, value: us-east-1 }
+              volumeMounts:
+                - { name: backup, mountPath: /backup }
+          volumes:
+            - name: backup
+              emptyDir: {}
+            - name: mysql-secrets
+              secret: { secretName: dv-suanbai-baisultan-0172-mysql-secrets }

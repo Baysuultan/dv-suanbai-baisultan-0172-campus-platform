@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dv-suanbai-baisultan-0172-app-config
+data:
+  APP_NAME: hostel-guests
+  APP_OWNER: Suanbai Baisultan
+  DB_URL: mysql+pymysql://app_rw:${DB_PASSWORD}@dv-suanbai-baisultan-0172-mysql:3306/campus
+  DB_PASSWORD_FILE: /run/secrets/app/db-password
+  SECRET_KEY_FILE: /run/secrets/app/secret-key
+  STORAGE_BACKEND: local
+  BUCKET: /app/data/uploads
+  LOG_LEVEL: INFO
+  LOG_FORMAT: json
+  PASSWORD_MIN_LENGTH: "12"
+  PASSWORD_REQUIRE_SYMBOL: "true"
