@@ -25,6 +25,8 @@ concurrency:
 env:
   AWS_REGION: us-east-1
   REPO_NAME: dv-suanbai-baisultan-0172-hostel-guests
+  # k3s kubectl defaults to /etc/rancher/k3s/k3s.yaml (root-only); use the runner user's copy
+  KUBECONFIG: /home/runner/.kube/config
 
 jobs:
   main:
