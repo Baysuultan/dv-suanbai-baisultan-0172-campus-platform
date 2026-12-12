@@ -7,8 +7,8 @@ data:
   # Runs once on an empty data dir. Passwords come from the mounted Secret
   # (synced from AWS Secrets Manager), never from git.
   01-roles.sh: |
-    # sourced by the mysql entrypoint (not executable) so docker_process_sql is available
-    set -euo pipefail
+    # Sourced by the mysql entrypoint (not executable) so docker_process_sql is available.
+    # No `set -euo pipefail` here: it would leak into the entrypoint and abort it (`$1: unbound variable`).
     S=/run/secrets/mysql
     docker_process_sql <<SQL
     INSTALL COMPONENT 'file://component_validate_password';
