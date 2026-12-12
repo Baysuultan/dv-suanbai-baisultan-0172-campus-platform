@@ -1,5 +1,7 @@
 # CSS4003 · Final Project Report — Hostel guests
 
+_Русская версия: [REPORT.ru.md](REPORT.ru.md)_
+
 | | |
 |---|---|
 | Student | Suanbai Baisultan |
@@ -44,7 +46,7 @@ Users reach a single Elastic IP on the k3s **server** node in the public subnet;
 - Branch protection on `main`: PR required, status checks `test`, `gitleaks`, no force-push
 
   ![branch protection](img/branch-protection.png)
-- PRs: [closed PRs](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/pulls?q=is%3Apr+is%3Aclosed) — 11+ merged. Limitation: all merged on one day (deadline), so this area is partial.
+- PRs: [closed PRs](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/pulls?q=is%3Apr+is%3Aclosed) — 15 merged. Limitation: all merged on one day (deadline), so this area is partial.
 - Releases: v0.1.0, v0.2.0, v1.0.0 — [Releases](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/releases), [CHANGELOG.md](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/blob/main/CHANGELOG.md)
 - gitleaks on full history: CI job `gitleaks` (fetch-depth 0) — [run on main](https://github.com/Baysuultan/dv-suanbai-baisultan-0172-campus-platform/actions/runs/48972820611/job/150627318291), no leaks
 
