@@ -31,6 +31,12 @@ spec:
               args:
                 - |
                   set -euo pipefail
+                  # k3s network policy rules for a new pod IP can lag a few seconds: wait up to 60 s
+                  for i in $(seq 1 30); do
+                    mysqladmin ping -h dv-suanbai-baisultan-0172-mysql -uroot -p"$(cat /run/secrets/mysql/root-password)" --silent && break
+                    [ "$i" = 30 ] && { echo "mysql not reachable" >&2; exit 1; }
+                    sleep 2
+                  done
                   mysqldump -h dv-suanbai-baisultan-0172-mysql -uroot -p"$(cat /run/secrets/mysql/root-password)" \
                     --single-transaction --routines --triggers --databases campus | gzip > /backup/campus.sql.gz
                   ls -l /backup/campus.sql.gz
